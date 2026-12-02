@@ -9,6 +9,7 @@ import torch, warnings
 from torch import nn
 import torch.nn.functional as F
 from tensorboardX import SummaryWriter
+from tqdm import tqdm
 import torchvision.utils as vutils
 warnings.filterwarnings('ignore')
 
@@ -56,7 +57,7 @@ if is_main_process:
     print('model_name:', model_name)
 
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta
 
 LOG_CSV = os.path.join(log_dir, 'csv', 'model_saves.csv')
 
@@ -78,7 +79,6 @@ def log_model_save_csv(step, max_psnr, max_ssim, best_lpips=None, log_file=LOG_C
 
 
 
-start_time=time.time()
 T=opt.steps	
 
 def train(net, loader_train, loader_test, optim, criterion, scaler, scheduler=None):
@@ -132,8 +132,22 @@ def train(net, loader_train, loader_test, optim, criterion, scaler, scheduler=No
             
     writer = SummaryWriter(log_dir=log_dir, comment=model_name) if is_main_process else None
     train_iter = iter(loader_train)
-    
-    for step in range(start_step+1, opt.steps+1):
+    batches_per_epoch = len(loader_train)
+    total_epochs = math.ceil(opt.steps / batches_per_epoch)
+    epoch_loss_total = 0.0
+    epoch_loss_count = 0
+    training_started = time.monotonic()
+
+    steps = range(start_step + 1, opt.steps + 1)
+    progress = steps
+    if is_main_process:
+        progress = tqdm(
+            steps, initial=start_step, total=opt.steps, unit="step",
+            desc=f"Training Epoch {epoch + 1}/{total_epochs}",
+            dynamic_ncols=True, disable=None,
+        )
+
+    for step in progress:
         net.train()
         lr = opt.lr
         if not opt.no_lr_sche:
@@ -148,6 +162,10 @@ def train(net, loader_train, loader_test, optim, criterion, scaler, scheduler=No
             x, y = next(train_iter)
         except StopIteration:
             epoch += 1
+            if is_main_process:
+                epoch_loss_total = 0.0
+                epoch_loss_count = 0
+                progress.set_description(f"Training Epoch {epoch + 1}/{total_epochs}", refresh=False)
             if opt.use_ddp and hasattr(loader_train, 'sampler') and isinstance(loader_train.sampler, DistributedSampler):
                 loader_train.sampler.set_epoch(epoch)
             train_iter = iter(loader_train)
@@ -194,35 +212,42 @@ def train(net, loader_train, loader_test, optim, criterion, scaler, scheduler=No
             loss_for_log = loss.detach()
 
         if is_main_process:
-            losses.append(loss_for_log.item())
-            print(f'\rtrain loss : {loss_for_log.item():.5f}| step :{step}/{opt.steps}|lr :{lr :.7f} |time_used :{(time.time()-start_time)/60 :.1f}',end='',flush=True)
-            writer.add_scalar('data/loss', loss_for_log.item(), step)
+            loss_value = loss_for_log.item()
+            losses.append(loss_value)
+            epoch_loss_total += loss_value
+            epoch_loss_count += 1
+            epoch_avg_loss = epoch_loss_total / epoch_loss_count
+            progress.set_postfix(
+                loss=f"{loss_value:.4f}", avg_loss=f"{epoch_avg_loss:.4f}", lr=f"{lr:.2e}",
+                refresh=False,
+            )
+            writer.add_scalar('data/loss', loss_value, step)
 
         if step % opt.eval_step == 0 and step > 0:
             if is_main_process:
                 with torch.no_grad():
-                    if opt.lpips_eval:
-                        val_ssim, val_psnr, val_lpips = test(base_net, loader_test, max_psnr, max_ssim, step)
+                    validation = test(base_net, loader_test, max_psnr, max_ssim, step)
+                val_ssim, val_psnr = validation[:2]
+                val_lpips = validation[2] if opt.lpips_eval else None
+                elapsed = time.monotonic() - training_started
+                remaining = elapsed * (opt.steps - step) / (step - start_step)
+                summary = [
+                    f"Epoch [{epoch + 1}/{total_epochs}]",
+                    f"Step [{step}/{opt.steps}]",
+                    f"Loss: {epoch_avg_loss:.6f}",
+                    f"PSNR: {val_psnr:.4f} dB (best: {max(max_psnr, val_psnr):.4f})",
+                ]
+                if not opt.val_only_psnr:
+                    summary.append(f"SSIM: {val_ssim:.4f}")
+                    if val_lpips is not None:
+                        summary.append(f"LPIPS: {val_lpips:.4f}")
+                summary.extend([
+                    f"LR: {lr:.2e}",
+                    f"Elapsed: {timedelta(seconds=int(elapsed))}",
+                    f"ETA: {timedelta(seconds=int(remaining))}",
+                ])
+                progress.write(" | ".join(summary))
 
-                        cur_max_psnr = max(max_psnr, val_psnr)
-                        cur_max_ssim = max(max_ssim, val_ssim)
-                        cur_min_lpips = min(min_lpips, val_lpips) if min_lpips is not None else val_lpips
-                        
-                        if opt.val_only_psnr:
-                            print(f'\nstep :{step} | val_psnr :{val_psnr:.4f} (best: {cur_max_psnr:.4f})')
-                        else:
-                            print(f'\nstep :{step} | val_psnr :{val_psnr:.4f} (best: {cur_max_psnr:.4f}) | val_ssim:{val_ssim:.4f} (best: {cur_max_ssim:.4f}) | val_lpips:{val_lpips:.4f} (best: {cur_min_lpips:.4f})')
-                    else:
-                        val_ssim, val_psnr = test(base_net, loader_test, max_psnr, max_ssim, step)
-                        
-                        cur_max_psnr = max(max_psnr, val_psnr)
-                        cur_max_ssim = max(max_ssim, val_ssim)
-                        
-                        if opt.val_only_psnr:
-                            print(f'\nstep :{step} | val_psnr :{val_psnr:.4f} (best: {cur_max_psnr:.4f})')
-                        else:
-                            print(f'\nstep :{step} | val_psnr :{val_psnr:.4f} (best: {cur_max_psnr:.4f}) | val_ssim:{val_ssim:.4f} (best: {cur_max_ssim:.4f})')
-                
                 psnr_normalizer.update(val_psnr)
                 if opt.val_only_psnr:
                     psnr_norm = psnr_normalizer.norm(float(val_psnr))
@@ -365,13 +390,17 @@ def test(net, loader_test, max_psnr, max_ssim, step):
                         count_map[..., h_start:h_end, w_start:w_end] += 1.0
             return output / count_map
     
-    for i, batch in enumerate(loader_test):
+    validation_progress = tqdm(loader_test, desc="Validating", unit="image", leave=False, disable=None)
+    psnr_sum = 0.0
+    for batch in validation_progress:
         inputs = batch[0].to(opt.device)
         targets = batch[1].to(opt.device)
         pred = process_single_image(inputs, net, opt)
         
         psnr1 = psnr(pred, targets)
         psnrs.append(psnr1)
+        psnr_sum += psnr1
+        validation_progress.set_postfix(avg_psnr=f"{psnr_sum / len(psnrs):.4f}", refresh=False)
         if not opt.val_only_psnr:
             ssim1 = ssim(pred, targets).item()
             ssims.append(ssim1)
