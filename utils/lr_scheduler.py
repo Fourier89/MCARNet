@@ -2,9 +2,9 @@ import math
 from collections import Counter
 from torch.optim.lr_scheduler import _LRScheduler
 
-def lr_schedule_cosdecay(t,T,init_lr):
-	lr=0.5*(1+math.cos(t*math.pi/T))*init_lr
-	return lr
+def lr_schedule_cosdecay(t, T, init_lr, eta_min=0.0):
+    weight = 0.5 * (1 + math.cos(t * math.pi / T))
+    return eta_min + weight * (init_lr - eta_min)
 
 class MultiStepRestartLR(_LRScheduler):
     """ MultiStep with restarts learning rate scheme.

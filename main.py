@@ -141,7 +141,7 @@ def train(net, loader_train, loader_test, optim, criterion, scaler, scheduler=No
                 scheduler.step()
                 lr = scheduler.get_last_lr()[0]
             else:
-                lr = lr_schedule_cosdecay(step, T)
+                lr = lr_schedule_cosdecay(step, T, opt.lr, eta_min=opt.eta_min)
                 for param_group in optim.param_groups:
                     param_group["lr"] = lr  
         try:
