@@ -1,0 +1,23 @@
+{
+    "net": "mcar_t",
+    "trainset": "nhhaze_train",
+    "testset": "nhhaze_val",
+    "crop": true,
+    "crop_size": 256,
+    "tile": 512,
+    "bs": 8,
+    "num_workers": 4,
+    "steps": 120000,
+    "eval_step": 1000,
+    "lr": 0.0004,
+    "eta_min": 4e-08,
+    "optimizer": "adamw",
+    "scheduler_type": "cosdecay",
+    "amp": true,
+    "loss_type": "l1_fft",
+    "fft_loss_weight": 0.1,
+    "val_only_psnr": true,
+    "seed": 42,
+    "exp_num": 1,
+    "resume": false
+}

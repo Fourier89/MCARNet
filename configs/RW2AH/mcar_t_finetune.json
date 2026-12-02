@@ -1,0 +1,23 @@
+{
+    "net": "mcar_t",
+    "crop": true,
+    "crop_size": 256,
+    "bs": 16,
+    "lr": 0.0001,
+    "eta_min": 1e-07,
+    "trainset": "rw2ah_train",
+    "testset": "rw2ah_test",
+    "steps": 60000,
+    "eval_step": 500,
+    "optimizer": "adamw",
+    "weight_decay": 0.0,
+    "scheduler_type": "cosrestart",
+    "restart_periods": "60000",
+    "restart_weights": "1",
+    "amp": true,
+    "loss_type": "l1_fft",
+    "fft_loss_weight": 0.1,
+    "exp_num": 2,
+    "resume": false,
+    "pretrained_baseline": "./trained_models/rw2ah_pglnet_t.pk"
+}
